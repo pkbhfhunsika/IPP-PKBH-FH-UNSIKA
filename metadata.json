@@ -1,0 +1,6 @@
+{
+  "name": "IPP PKBH FH UNSIKA",
+  "description": "Sistem Informasi Perkembangan Perkara (IPP) PKBH Fakultas Hukum Universitas Singaperbangsa Karawang dengan sinkronisasi real-time lintas platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

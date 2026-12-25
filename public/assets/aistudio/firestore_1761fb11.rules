@@ -1,0 +1,798 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened global primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email == 'pkbh.unsika20@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isActiveApprovedUser() {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isVerifiedEmail() && (
+        isBootstrappedAdmin() ||
+        (exists(userPath) ? get(userPath).data.accountStatus == 'ACTIVE' : false)
+      );
+    }
+
+    function isAdminUser() {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isBootstrappedAdmin() || (
+        isVerifiedEmail() &&
+        exists(userPath) &&
+        get(userPath).data.accountStatus == 'ACTIVE' &&
+        get(userPath).data.role == 'ADMIN'
+      );
+    }
+
+
+
+    function hasActiveCustomPerm(perm) {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isVerifiedEmail() &&
+        exists(userPath) &&
+        get(userPath).data.accountStatus == 'ACTIVE' &&
+        'customPermissions' in get(userPath).data &&
+        get(userPath).data.customPermissions is list &&
+        perm in get(userPath).data.customPermissions;
+    }
+
+    function isPetugasOrAdmin() {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isBootstrappedAdmin() || (
+        isVerifiedEmail() &&
+        exists(userPath) &&
+        get(userPath).data.accountStatus == 'ACTIVE' &&
+        get(userPath).data.role in ['ADMIN', 'PETUGAS']
+      );
+    }
+
+    function canCreateCaseUser() {
+      return isPetugasOrAdmin() || hasActiveCustomPerm('CREATE_CASE') || hasActiveCustomPerm('IMPORT_CASES');
+    }
+
+    function canEditCaseContentUser() {
+      return isPetugasOrAdmin() || hasActiveCustomPerm('EDIT_CASE_IDENTITY');
+    }
+
+    function canInputHearingOutcomeUser() {
+      return canEditCaseContentUser() || hasActiveCustomPerm('INPUT_HEARING_OUTCOME');
+    }
+
+    function canManageChecklistDocUser() {
+      return isAdminUser() || hasActiveCustomPerm('MANAGE_DOCUMENT_CHECKLIST');
+    }
+
+    function customPermissionKeyForCategory(cat) {
+      return cat == 'CLASSIFICATION' ? 'MANAGE_MASTER_CLASSIFICATION'
+        : cat == 'JUDGE' ? 'MANAGE_MASTER_JUDGE'
+        : cat == 'PROSECUTOR' ? 'MANAGE_MASTER_PROSECUTOR'
+        : cat == 'CLERK' ? 'MANAGE_MASTER_CLERK'
+        : cat == 'LAWYER' ? 'MANAGE_MASTER_LAWYER'
+        : cat == 'PARALEGAL' ? 'MANAGE_MASTER_PARALEGAL'
+        : cat == 'HEARING_AGENDA' ? 'MANAGE_MASTER_AGENDA'
+        : '';
+    }
+
+    function canManageMasterCategory(cat) {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let userExists = exists(userPath);
+      let u = userExists ? get(userPath).data : {};
+      let catKey = customPermissionKeyForCategory(cat);
+      return isBootstrappedAdmin() || isAdminUser() || (
+        isVerifiedEmail() &&
+        userExists &&
+        u.accountStatus == 'ACTIVE' &&
+        u.role in ['PETUGAS', 'VIEWER', 'ADMIN'] &&
+        'customPermissions' in u &&
+        u.customPermissions is list &&
+        (
+          'MANAGE_MASTER_ALL' in u.customPermissions ||
+          (catKey != '' && catKey in u.customPermissions)
+        )
+      );
+    }
+
+    function isValidCustomPermissions(perms) {
+      return perms is list &&
+        perms.size() <= 20 &&
+        perms.hasOnly([
+          'CREATE_CASE',
+          'EDIT_CASE_IDENTITY',
+          'INPUT_HEARING_OUTCOME',
+          'MANAGE_DOCUMENT_CHECKLIST',
+          'DELETE_CASE',
+          'UPDATE_CASE_STATUS',
+          'UPDATE_LEGAL_REMEDY',
+          'ACCESS_MONTHLY_REPORTS',
+          'IMPORT_CASES',
+          'EXPORT_CASES',
+          'MANAGE_MASTER_ALL',
+          'MANAGE_MASTER_CLASSIFICATION',
+          'MANAGE_MASTER_JUDGE',
+          'MANAGE_MASTER_PROSECUTOR',
+          'MANAGE_MASTER_CLERK',
+          'MANAGE_MASTER_LAWYER',
+          'MANAGE_MASTER_PARALEGAL',
+          'MANAGE_MASTER_AGENDA'
+        ]);
+    }
+
+    function isValidStringList(listVal, maxLen, minLen) {
+      return listVal is list &&
+        listVal.size() >= minLen &&
+        listVal.size() <= maxLen &&
+        (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // 3. Entity validation helpers
+    function isValidUserProfile(data) {
+      return !data.keys().hasAny(['password', 'passwordHash', 'rawPassword', 'kataSandi', 'confirmPassword']) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        isOptString(data, 'phone', 30) &&
+        isOptString(data, 'position', 80) &&
+        data.role in ['ADMIN', 'PETUGAS', 'VIEWER'] &&
+        (!('requestedRole' in data) || data.requestedRole in ['ADMIN', 'PETUGAS', 'VIEWER']) &&
+        data.accountStatus in ['PENDING', 'ACTIVE', 'DISABLED', 'REJECTED'] &&
+        (!('adminUids' in data) || isValidStringList(data.adminUids, 20, 0)) &&
+        (!('customPermissions' in data) || isValidCustomPermissions(data.customPermissions)) &&
+        (!('createdByAdmin' in data) || data.createdByAdmin is bool) &&
+        isOptString(data, 'createdByAdminUid', 128) &&
+        (!('mustChangePassword' in data) || data.mustChangePassword is bool) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCase(data) {
+      return data.caseNumber is string && data.caseNumber.size() >= 1 && data.caseNumber.size() <= 100 &&
+        data.normalizedCaseNumber is string && data.normalizedCaseNumber.size() >= 1 && data.normalizedCaseNumber.size() <= 100 &&
+        data.caseYear is int && data.caseYear >= 1990 && data.caseYear <= 2100 &&
+        data.classification is string && data.classification.size() >= 0 && data.classification.size() <= 80 &&
+        data.defendants is list && data.defendants.size() >= 1 && data.defendants.size() <= 30 &&
+        data.authorizedUids is list && data.authorizedUids.size() >= 1 && data.authorizedUids.size() <= 50 &&
+        data.caseStage in ['PENDATAAN_AWAL', 'PERSIDANGAN', 'PUTUSAN', 'MINUTASI', 'BANDING', 'KASASI', 'PK'] &&
+        data.caseStatus in ['AKTIF', 'MENUNGGU_TINDAK_LANJUT', 'SELESAI_PENDAMPINGAN', 'DIARSIPKAN'] &&
+        data.assistanceStatus in ['DIDAMPINGI', 'BELUM_DIDAMPINGI', 'TIDAK_DIDAMPINGI', 'PH_LAIN', 'BELUM_DIVERIFIKASI'] &&
+        isOptString(data, 'legalRemedyStatus', 120) &&
+        (!('removedStandardChecklists' in data) || isValidStringList(data.removedStandardChecklists, 30, 0)) &&
+        (!('deleted' in data) || data.deleted is bool) &&
+        (!('deletedAt' in data) || data.deletedAt == null || (data.deletedAt is timestamp && data.deletedAt <= request.time)) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCaseRegistry(data) {
+      return data.caseId is string && isValidId(data.caseId) &&
+        data.normalizedCaseNumber is string && data.normalizedCaseNumber.size() >= 1 && data.normalizedCaseNumber.size() <= 100 &&
+        data.caseYear is int && data.caseYear >= 1990 && data.caseYear <= 2100 &&
+        data.classification is string && data.classification.size() >= 0 && data.classification.size() <= 80 &&
+        data.createdBy is string && data.createdBy == request.auth.uid &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidHearing(data) {
+      return data.caseId is string && isValidId(data.caseId) &&
+        data.caseNumber is string && data.caseNumber.size() >= 1 && data.caseNumber.size() <= 100 &&
+        isOptString(data, 'defendantsSummary', 300) &&
+        data.hearingDate is string && data.hearingDate.size() >= 1 && data.hearingDate.size() <= 30 &&
+        isOptString(data, 'hearingTime', 20) &&
+        data.hearingAgenda is string && data.hearingAgenda.size() >= 1 && data.hearingAgenda.size() <= 120 &&
+        data.hearingStatus in ['TERJADWAL', 'TERLAKSANA', 'DITUNDA', 'DIBATALKAN', 'BELUM_DILAPORKAN', 'MENUNGGU_JADWAL'] &&
+        isOptString(data, 'hearingResult', 2000) &&
+        (!('receivedDocumentTypes' in data) || isValidStringList(data.receivedDocumentTypes, 30, 0)) &&
+        isOptString(data, 'nextHearingDate', 30) &&
+        isOptString(data, 'nextHearingAgenda', 120) &&
+        isOptString(data, 'chiefJudge', 120) &&
+        isOptString(data, 'clerk', 120) &&
+        isOptString(data, 'prosecutor', 200) &&
+        isOptString(data, 'assignedOfficer', 120) &&
+        isOptString(data, 'followUp', 500) &&
+        isOptString(data, 'notes', 2000) &&
+        isValidStringList(data.authorizedUids, 50, 1) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        isOptString(data, 'createdByName', 120) &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChecklist(data) {
+      return data.caseId is string && isValidId(data.caseId) &&
+        isOptString(data, 'caseNumber', 100) &&
+        isOptString(data, 'beneficiaryName', 120) &&
+        data.documentType is string && data.documentType.size() >= 1 && data.documentType.size() <= 120 &&
+        data.documentCategory in ['ADMINISTRASI_BANTUAN_HUKUM', 'DOKUMEN_PERSIDANGAN'] &&
+        isOptString(data, 'documentNumber', 80) &&
+        data.requiredStatus is bool &&
+        data.receiptStatus in ['BELUM_DICEK', 'BELUM_DITERIMA', 'SUDAH_DITERIMA', 'TIDAK_DIPERLUKAN'] &&
+        isOptString(data, 'receivedDate', 30) &&
+        isOptString(data, 'receivedBy', 120) &&
+        data.verificationStatus in ['BELUM_DICEK', 'PERLU_PERBAIKAN', 'TERVERIFIKASI', 'TIDAK_DIPERLUKAN'] &&
+        isOptString(data, 'verifiedBy', 120) &&
+        isOptString(data, 'verifiedAt', 30) &&
+        isOptString(data, 'notes', 1000) &&
+        isValidStringList(data.authorizedUids, 50, 1) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLegalAidService(data) {
+      return data.caseId is string && isValidId(data.caseId) &&
+        isOptString(data, 'caseNumber', 100) &&
+        isOptString(data, 'beneficiaryId', 128) &&
+        data.beneficiaryName is string && data.beneficiaryName.size() >= 1 && data.beneficiaryName.size() <= 120 &&
+        data.serviceType is string && data.serviceType.size() >= 1 && data.serviceType.size() <= 120 &&
+        isOptString(data, 'serviceDate', 30) &&
+        isOptString(data, 'assignedOfficer', 120) &&
+        isOptString(data, 'serviceResult', 1000) &&
+        data.serviceStatus in ['TERJADWAL', 'BERJALAN', 'SELESAI'] &&
+        isOptString(data, 'notes', 1000) &&
+        isValidStringList(data.authorizedUids, 50, 1) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMasterData(data) {
+      return data.category in ['PROSECUTOR', 'JUDGE', 'CLERK', 'LAWYER', 'PARALEGAL', 'COURT', 'CLASSIFICATION', 'HEARING_AGENDA', 'CHECKLIST_ADMIN', 'CHECKLIST_HEARING'] &&
+        data.value is string && data.value.size() >= 1 && data.value.size() <= 160 &&
+        data.requiredByDefault is bool &&
+        (!('active' in data) || data.active is bool) &&
+        data.organizationId == 'pkbh_fh_unsika' &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        isOptString(data, 'updatedBy', 128) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorUid is string && data.actorUid == request.auth.uid &&
+        isOptString(data, 'actorName', 120) &&
+        isOptString(data, 'actorRole', 30) &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.targetCollection is string && data.targetCollection.size() >= 1 && data.targetCollection.size() <= 60 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+        (!('adminUids' in data) || isValidStringList(data.adminUids, 20, 0)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidSettings(data) {
+      return data.institutionName is string && data.institutionName.size() >= 1 && data.institutionName.size() <= 160 &&
+        data.facultyName is string && data.facultyName.size() >= 1 && data.facultyName.size() <= 160 &&
+        data.appTitle is string && data.appTitle.size() >= 1 && data.appTitle.size() <= 80 &&
+        data.tagline is string && data.tagline.size() >= 1 && data.tagline.size() <= 120 &&
+        data.logoMonogram is string && data.logoMonogram.size() >= 1 && data.logoMonogram.size() <= 12 &&
+        isOptString(data, 'logoSubtitle', 60) &&
+        isOptString(data, 'lastBackupAt', 40) &&
+        isOptString(data, 'lastImportAt', 40) &&
+        data.organizationId == 'pkbh_fh_unsika' &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 4. Collection rules
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isBootstrappedAdmin() || isAdminUser());
+      allow list: if isSignedIn() && (
+        isBootstrappedAdmin() ||
+        isAdminUser() ||
+        resource.data.userId == request.auth.uid ||
+        request.auth.uid in resource.data.adminUids
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        incoming().userId == request.auth.uid &&
+        (!('email' in request.auth.token) || incoming().email == request.auth.token.email) &&
+        incoming().keys().hasAll(['userId', 'fullName', 'email', 'role', 'accountStatus', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'fullName', 'email', 'phone', 'position', 'role', 'requestedRole',
+          'accountStatus', 'adminUids', 'customPermissions',
+          'createdByAdmin', 'createdByAdminUid', 'mustChangePassword',
+          'createdAt', 'updatedAt'
+        ]) &&
+        (!('createdByAdmin' in incoming()) || incoming().createdByAdmin == false) &&
+        (!('mustChangePassword' in incoming()) || incoming().mustChangePassword == false) &&
+        isValidUserProfile(incoming()) &&
+        (
+          (isBootstrappedAdmin() && incoming().role == 'ADMIN' && incoming().accountStatus == 'ACTIVE') ||
+          (incoming().role == 'VIEWER' && incoming().accountStatus == 'PENDING' && (!('adminUids' in incoming()) || incoming().adminUids.size() == 0) && (!('customPermissions' in incoming()) || incoming().customPermissions.size() == 0))
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            (isBootstrappedAdmin() || isAdminUser()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'position', 'role', 'requestedRole',
+              'accountStatus', 'adminUids', 'customPermissions', 'mustChangePassword', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(userId) &&
+            existing().accountStatus in ['PENDING', 'ACTIVE'] &&
+            incoming().role == existing().role &&
+            incoming().accountStatus == existing().accountStatus &&
+            incoming().email == existing().email &&
+            (!('adminUids' in incoming()) && !('adminUids' in existing()) || incoming().adminUids == existing().adminUids) &&
+            (!('mustChangePassword' in incoming()) || incoming().mustChangePassword == false || incoming().mustChangePassword == existing().get('mustChangePassword', false)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'position', 'requestedRole', 'mustChangePassword', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    function checkCaseCreateWithUser(caseId, isBoot, userExists, u) {
+      let isActive = isBoot || (userExists && u.get('accountStatus', '') == 'ACTIVE');
+      let role = isBoot ? 'ADMIN' : u.get('role', 'VIEWER');
+      let perms = u.get('customPermissions', []);
+      let isAdm = isBoot || (isActive && role == 'ADMIN');
+      let canCreate = isAdm || (isActive && (role == 'PETUGAS' || 'CREATE_CASE' in perms || 'IMPORT_CASES' in perms));
+      return isSignedIn() &&
+        isValidId(caseId) &&
+        canCreate &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().updatedBy == request.auth.uid &&
+        request.auth.uid in incoming().authorizedUids &&
+        ((isAdm || (isActive && 'UPDATE_CASE_STATUS' in perms)) || !('minutasiStatus' in incoming()) || incoming().minutasiStatus == 'Belum Minutasi') &&
+        (isAdm || !('deleted' in incoming()) || incoming().deleted == false) &&
+        ((isAdm || (isActive && 'UPDATE_LEGAL_REMEDY' in perms)) || !('legalRemedyStatus' in incoming()) || incoming().legalRemedyStatus in ['', 'Belum Ada Upaya Hukum']) &&
+        incoming().keys().hasAll(['caseNumber', 'normalizedCaseNumber', 'caseYear', 'classification', 'defendants', 'authorizedUids', 'caseStage', 'caseStatus', 'assistanceStatus', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'caseNumber', 'normalizedCaseNumber', 'court', 'caseYear', 'classification',
+          'defendants', 'prosecutors', 'chiefJudge', 'memberJudges', 'clerk', 'familyContact',
+          'assignedUsers', 'authorizedUids', 'assignedLawyer', 'assignedLawyers', 'assignedParalegal', 'assignedParalegals',
+          'indictmentArticles', 'prosecutionArticles', 'prosecutionDemand', 'verdict',
+          'firstHearingDate', 'appointmentDate', 'verdictDate', 'lastHearingDate',
+          'lastHearingAgenda', 'lastHearingResult', 'nextHearingDate', 'nextHearingTime', 'nextHearingAgenda',
+          'assistanceStartDate', 'caseStage', 'caseStatus', 'assistanceStatus',
+          'legalRemedyStatus', 'minutasiStatus', 'minutasiDate', 'minutasiUpdatedBy', 'minutasiUpdatedByName',
+          'followUp', 'notes', 'removedStandardChecklists', 'juvenileDefendant', 'restrictedAccess',
+          'deleted', 'deletedAt', 'deletedBy', 'deletedByName',
+          'createdBy', 'createdByName', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt', 'archivedAt'
+        ]) &&
+        isValidCase(incoming());
+    }
+
+    function isAuthorizedCaseCreate(caseId) {
+      let isBoot = isBootstrappedAdmin();
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let userExists = !isBoot && isVerifiedEmail() && exists(userPath);
+      let u = userExists ? get(userPath).data : {};
+      return checkCaseCreateWithUser(caseId, isBoot, userExists, u);
+    }
+
+    function checkCaseUpdateFields(isAdm, isActive, role, perms) {
+      let canContent = isAdm || (isActive && (role == 'PETUGAS' || 'EDIT_CASE_IDENTITY' in perms));
+      let canHearing = canContent || (isActive && 'INPUT_HEARING_OUTCOME' in perms);
+      let canStatus = isAdm || (isActive && 'UPDATE_CASE_STATUS' in perms);
+      let canRemedy = isAdm || (isActive && 'UPDATE_LEGAL_REMEDY' in perms);
+      let canDelete = isAdm || (isActive && 'DELETE_CASE' in perms);
+      let canChecklistDoc = isAdm || (isActive && 'MANAGE_DOCUMENT_CHECKLIST' in perms);
+      return (canHearing || canDelete || canStatus || canRemedy || canChecklistDoc) &&
+        existing().caseStatus != 'DIARSIPKAN' &&
+        existing().get('deleted', false) == false &&
+        (request.auth.uid in existing().authorizedUids || existing().createdBy == request.auth.uid) &&
+        (
+          (
+            incoming().get('deleted', false) == existing().get('deleted', false) &&
+            incoming().get('deletedBy', '') == existing().get('deletedBy', '') &&
+            incoming().get('deletedByName', '') == existing().get('deletedByName', '') &&
+            incoming().get('deletedAt', null) == existing().get('deletedAt', null)
+          ) ||
+          (canDelete && incoming().get('deleted', false) == true)
+        ) &&
+        (
+          (
+            incoming().get('minutasiStatus', 'Belum Minutasi') == existing().get('minutasiStatus', 'Belum Minutasi') &&
+            incoming().get('minutasiDate', '') == existing().get('minutasiDate', '') &&
+            incoming().get('minutasiUpdatedBy', '') == existing().get('minutasiUpdatedBy', '') &&
+            incoming().get('minutasiUpdatedByName', '') == existing().get('minutasiUpdatedByName', '')
+          ) ||
+          canStatus
+        ) &&
+        (
+          incoming().get('legalRemedyStatus', '') == existing().get('legalRemedyStatus', '') ||
+          (!('legalRemedyStatus' in existing()) && incoming().get('legalRemedyStatus', '') in ['', 'Belum Ada Upaya Hukum']) ||
+          canRemedy
+        ) &&
+        (
+          (
+            incoming().get('caseStatus', 'AKTIF') == existing().get('caseStatus', 'AKTIF') &&
+            incoming().get('caseStage', 'PENDATAAN_AWAL') == existing().get('caseStage', 'PENDATAAN_AWAL')
+          ) ||
+          canStatus ||
+          (canHearing && (incoming().caseStatus != 'SELESAI_PENDAMPINGAN' || incoming().caseStatus == existing().get('caseStatus', 'AKTIF')))
+        ) &&
+        (
+          !incoming().diff(existing()).affectedKeys().hasAny([
+            'caseNumber', 'normalizedCaseNumber', 'court', 'caseYear', 'classification',
+            'defendants', 'prosecutors', 'chiefJudge', 'memberJudges', 'clerk', 'familyContact',
+            'assignedUsers', 'authorizedUids', 'assignedLawyer', 'assignedLawyers', 'assignedParalegal', 'assignedParalegals',
+            'indictmentArticles', 'prosecutionArticles', 'prosecutionDemand', 'verdict',
+            'appointmentDate', 'verdictDate',
+            'assistanceStartDate', 'assistanceStatus', 'notes', 'juvenileDefendant', 'restrictedAccess'
+          ]) ||
+          canContent
+        ) &&
+        (
+          !incoming().diff(existing()).affectedKeys().hasAny([
+            'firstHearingDate', 'lastHearingDate', 'lastHearingAgenda', 'lastHearingResult',
+            'nextHearingDate', 'nextHearingTime', 'nextHearingAgenda', 'followUp'
+          ]) ||
+          canHearing
+        ) &&
+        (
+          !incoming().diff(existing()).affectedKeys().hasAny(['removedStandardChecklists']) ||
+          canChecklistDoc
+        );
+    }
+
+    function checkCaseUpdateWithUser(caseId, isBoot, userExists, u) {
+      let isActive = isBoot || (userExists && u.get('accountStatus', '') == 'ACTIVE');
+      let role = isBoot ? 'ADMIN' : u.get('role', 'VIEWER');
+      let perms = u.get('customPermissions', []);
+      let isAdm = isBoot || (isActive && role == 'ADMIN');
+      return isSignedIn() &&
+        isValidId(caseId) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        isValidCase(incoming()) &&
+        incoming().keys().hasOnly([
+          'caseNumber', 'normalizedCaseNumber', 'court', 'caseYear', 'classification',
+          'defendants', 'prosecutors', 'chiefJudge', 'memberJudges', 'clerk', 'familyContact',
+          'assignedUsers', 'authorizedUids', 'assignedLawyer', 'assignedLawyers', 'assignedParalegal', 'assignedParalegals',
+          'indictmentArticles', 'prosecutionArticles', 'prosecutionDemand', 'verdict',
+          'firstHearingDate', 'appointmentDate', 'verdictDate', 'lastHearingDate',
+          'lastHearingAgenda', 'lastHearingResult', 'nextHearingDate', 'nextHearingTime', 'nextHearingAgenda',
+          'assistanceStartDate', 'caseStage', 'caseStatus', 'assistanceStatus',
+          'legalRemedyStatus', 'minutasiStatus', 'minutasiDate', 'minutasiUpdatedBy', 'minutasiUpdatedByName',
+          'followUp', 'notes', 'removedStandardChecklists', 'juvenileDefendant', 'restrictedAccess',
+          'deleted', 'deletedAt', 'deletedBy', 'deletedByName',
+          'createdBy', 'createdByName', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt', 'archivedAt'
+        ]) &&
+        (isAdm || (isActive && checkCaseUpdateFields(isAdm, isActive, role, perms)));
+    }
+
+    function isAuthorizedCaseUpdate(caseId) {
+      let isBoot = isBootstrappedAdmin();
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let userExists = !isBoot && isVerifiedEmail() && exists(userPath);
+      let u = userExists ? get(userPath).data : {};
+      return checkCaseUpdateWithUser(caseId, isBoot, userExists, u);
+    }
+
+    match /cases/{caseId} {
+      allow get: if isSignedIn() && isValidId(caseId) && (
+        isBootstrappedAdmin() ||
+        (isActiveApprovedUser() && (resource == null || isAdminUser() || request.auth.uid in existing().authorizedUids || existing().createdBy == request.auth.uid))
+      );
+      allow list: if isActiveApprovedUser() && (
+        isBootstrappedAdmin() ||
+        isAdminUser() ||
+        request.auth.uid in resource.data.authorizedUids ||
+        resource.data.createdBy == request.auth.uid
+      );
+
+      allow create: if isAuthorizedCaseCreate(caseId);
+      allow update: if isAuthorizedCaseUpdate(caseId);
+      allow delete: if false;
+    }
+
+    match /case_registry/{registryId} {
+      allow get: if isSignedIn() && isValidId(registryId) && isActiveApprovedUser();
+      allow list: if isActiveApprovedUser() && (
+        isBootstrappedAdmin() ||
+        isAdminUser() ||
+        resource.data.createdBy == request.auth.uid
+      );
+      allow create: if isSignedIn() &&
+        isValidId(registryId) &&
+        canCreateCaseUser() &&
+        incoming().keys().hasAll(['caseId', 'normalizedCaseNumber', 'caseYear', 'classification', 'createdBy', 'createdAt']) &&
+        incoming().keys().hasOnly(['caseId', 'normalizedCaseNumber', 'caseYear', 'classification', 'createdBy', 'createdAt']) &&
+        isValidCaseRegistry(incoming());
+      allow update, delete: if false;
+    }
+
+    match /hearings/{hearingId} {
+      allow get: if isSignedIn() && isValidId(hearingId) && (
+        isBootstrappedAdmin() ||
+        (isActiveApprovedUser() && (resource == null || isAdminUser() || request.auth.uid in existing().authorizedUids || existing().createdBy == request.auth.uid))
+      );
+      allow list: if isActiveApprovedUser() && (
+        isBootstrappedAdmin() ||
+        isAdminUser() ||
+        request.auth.uid in resource.data.authorizedUids ||
+        resource.data.createdBy == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(hearingId) &&
+        canInputHearingOutcomeUser() &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().updatedBy == request.auth.uid &&
+        request.auth.uid in incoming().authorizedUids &&
+        incoming().keys().hasAll(['caseId', 'caseNumber', 'hearingDate', 'hearingAgenda', 'hearingStatus', 'authorizedUids', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'caseId', 'caseNumber', 'defendantsSummary', 'hearingDate', 'hearingTime',
+          'hearingAgenda', 'hearingStatus', 'hearingResult', 'receivedDocumentTypes',
+          'nextHearingDate', 'nextHearingAgenda', 'chiefJudge', 'clerk', 'prosecutor',
+          'assignedOfficer', 'followUp', 'notes', 'authorizedUids',
+          'createdBy', 'createdByName', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidHearing(incoming()) &&
+        existsAfter(/databases/$(database)/documents/cases/$(incoming().caseId));
+
+      allow update: if isSignedIn() &&
+        isValidId(hearingId) &&
+        canInputHearingOutcomeUser() &&
+        (isAdminUser() || request.auth.uid in existing().authorizedUids || existing().createdBy == request.auth.uid) &&
+        incoming().caseId == existing().caseId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        isValidHearing(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'caseNumber', 'defendantsSummary', 'hearingDate', 'hearingTime',
+          'hearingAgenda', 'hearingStatus', 'hearingResult', 'receivedDocumentTypes',
+          'nextHearingDate', 'nextHearingAgenda', 'chiefJudge', 'clerk', 'prosecutor',
+          'assignedOfficer', 'followUp', 'notes', 'authorizedUids', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    function checkChecklistCreateWithUser(checklistId, isBoot, userExists, u) {
+      let isActive = isBoot || (userExists && u.get('accountStatus', '') == 'ACTIVE');
+      let role = isBoot ? 'ADMIN' : u.get('role', 'VIEWER');
+      let perms = u.get('customPermissions', []);
+      let isAdm = isBoot || (isActive && role == 'ADMIN');
+      let canCreateChecklist =
+        isAdm ||
+        (isActive && (
+          role == 'PETUGAS' ||
+          'CREATE_CASE' in perms ||
+          'IMPORT_CASES' in perms ||
+          'EDIT_CASE_IDENTITY' in perms ||
+          'INPUT_HEARING_OUTCOME' in perms ||
+          'MANAGE_DOCUMENT_CHECKLIST' in perms
+        ));
+      return isSignedIn() &&
+        isValidId(checklistId) &&
+        canCreateChecklist &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().updatedBy == request.auth.uid &&
+        request.auth.uid in incoming().authorizedUids &&
+        incoming().keys().hasAll(['caseId', 'documentType', 'documentCategory', 'requiredStatus', 'receiptStatus', 'verificationStatus', 'authorizedUids', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'caseId', 'caseNumber', 'beneficiaryName', 'documentType', 'documentCategory',
+          'documentNumber', 'requiredStatus', 'receiptStatus', 'receivedDate', 'receivedBy',
+          'verificationStatus', 'verifiedBy', 'verifiedAt', 'notes', 'authorizedUids',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidChecklist(incoming()) &&
+        existsAfter(/databases/$(database)/documents/cases/$(incoming().caseId));
+    }
+
+    function checkChecklistUpdateWithUser(checklistId, isBoot, userExists, u) {
+      let isActive = isBoot || (userExists && u.get('accountStatus', '') == 'ACTIVE');
+      let role = isBoot ? 'ADMIN' : u.get('role', 'VIEWER');
+      let perms = u.get('customPermissions', []);
+      let isAdm = isBoot || (isActive && role == 'ADMIN');
+      let canChecklistDoc = isAdm || (isActive && 'MANAGE_DOCUMENT_CHECKLIST' in perms);
+      let canHearing = isAdm || (isActive && (role == 'PETUGAS' || 'EDIT_CASE_IDENTITY' in perms || 'INPUT_HEARING_OUTCOME' in perms));
+      return isSignedIn() &&
+        isValidId(checklistId) &&
+        (canHearing || canChecklistDoc) &&
+        (isAdm || request.auth.uid in existing().authorizedUids || existing().createdBy == request.auth.uid) &&
+        incoming().caseId == existing().caseId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        isValidChecklist(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'caseNumber', 'beneficiaryName', 'documentType', 'documentCategory',
+          'documentNumber', 'requiredStatus', 'receiptStatus', 'receivedDate', 'receivedBy',
+          'verificationStatus', 'verifiedBy', 'verifiedAt', 'notes', 'authorizedUids', 'updatedBy', 'updatedAt'
+        ]) &&
+        (
+          !incoming().diff(existing()).affectedKeys().hasAny([
+            'caseNumber', 'beneficiaryName', 'documentType', 'documentCategory',
+            'documentNumber', 'requiredStatus', 'notes'
+          ]) ||
+          canChecklistDoc
+        );
+    }
+
+    function isAuthorizedChecklistCreate(checklistId) {
+      let isBoot = isBootstrappedAdmin();
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let userExists = !isBoot && isVerifiedEmail() && exists(userPath);
+      let u = userExists ? get(userPath).data : {};
+      return checkChecklistCreateWithUser(checklistId, isBoot, userExists, u);
+    }
+
+    function isAuthorizedChecklistUpdate(checklistId) {
+      let isBoot = isBootstrappedAdmin();
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let userExists = !isBoot && isVerifiedEmail() && exists(userPath);
+      let u = userExists ? get(userPath).data : {};
+      return checkChecklistUpdateWithUser(checklistId, isBoot, userExists, u);
+    }
+
+    match /document_checklists/{checklistId} {
+      allow get: if isSignedIn() && isValidId(checklistId) && (
+        isBootstrappedAdmin() ||
+        (isActiveApprovedUser() && (resource == null || isAdminUser() || request.auth.uid in existing().authorizedUids || existing().createdBy == request.auth.uid))
+      );
+      allow list: if isActiveApprovedUser() && (
+        isBootstrappedAdmin() ||
+        isAdminUser() ||
+        request.auth.uid in resource.data.authorizedUids ||
+        resource.data.createdBy == request.auth.uid
+      );
+
+      allow create: if isAuthorizedChecklistCreate(checklistId);
+      allow update: if isAuthorizedChecklistUpdate(checklistId);
+      allow delete: if isSignedIn() &&
+        isValidId(checklistId) &&
+        canManageChecklistDocUser() &&
+        (isAdminUser() || request.auth.uid in existing().authorizedUids || existing().createdBy == request.auth.uid);
+    }
+
+    match /legal_aid_services/{serviceId} {
+      allow get: if isSignedIn() && isValidId(serviceId) && (
+        isBootstrappedAdmin() ||
+        (isActiveApprovedUser() && (resource == null || isAdminUser() || request.auth.uid in existing().authorizedUids || existing().createdBy == request.auth.uid))
+      );
+      allow list: if isActiveApprovedUser() && (
+        isBootstrappedAdmin() ||
+        isAdminUser() ||
+        request.auth.uid in resource.data.authorizedUids ||
+        resource.data.createdBy == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(serviceId) &&
+        (canCreateCaseUser() || canInputHearingOutcomeUser()) &&
+        incoming().createdBy == request.auth.uid &&
+        request.auth.uid in incoming().authorizedUids &&
+        incoming().keys().hasAll(['caseId', 'beneficiaryName', 'serviceType', 'serviceStatus', 'authorizedUids', 'createdBy', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'caseId', 'caseNumber', 'beneficiaryId', 'beneficiaryName', 'serviceType',
+          'serviceDate', 'assignedOfficer', 'serviceResult', 'serviceStatus', 'notes',
+          'authorizedUids', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidLegalAidService(incoming()) &&
+        existsAfter(/databases/$(database)/documents/cases/$(incoming().caseId));
+
+      allow update: if isSignedIn() &&
+        isValidId(serviceId) &&
+        canInputHearingOutcomeUser() &&
+        (isAdminUser() || request.auth.uid in existing().authorizedUids || existing().createdBy == request.auth.uid) &&
+        incoming().caseId == existing().caseId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        isValidLegalAidService(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'caseNumber', 'beneficiaryId', 'beneficiaryName', 'serviceType',
+          'serviceDate', 'assignedOfficer', 'serviceResult', 'serviceStatus', 'notes',
+          'authorizedUids', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    match /master_data/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) && (isBootstrappedAdmin() || isActiveApprovedUser());
+      allow list: if isActiveApprovedUser() && (isBootstrappedAdmin() || resource.data.organizationId == 'pkbh_fh_unsika');
+      allow create: if isSignedIn() &&
+        isValidId(itemId) &&
+        (
+          canManageMasterCategory(incoming().category) ||
+          (
+            hasActiveCustomPerm('IMPORT_CASES') &&
+            incoming().category in ['CLASSIFICATION', 'JUDGE', 'PROSECUTOR', 'CLERK', 'LAWYER', 'PARALEGAL', 'HEARING_AGENDA']
+          )
+        ) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().keys().hasAll(['category', 'value', 'requiredByDefault', 'organizationId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['category', 'value', 'requiredByDefault', 'active', 'organizationId', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        isValidMasterData(incoming());
+      allow update: if isSignedIn() &&
+        isValidId(itemId) &&
+        canManageMasterCategory(incoming().category) &&
+        incoming().category == existing().category &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        isValidMasterData(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['category', 'value', 'requiredByDefault', 'active', 'updatedBy', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(itemId) && canManageMasterCategory(existing().category);
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (isBootstrappedAdmin() || isAdminUser());
+      allow list: if isActiveApprovedUser() && (
+        isBootstrappedAdmin() ||
+        isAdminUser() ||
+        request.auth.uid in resource.data.adminUids ||
+        resource.data.actorUid == request.auth.uid
+      );
+      allow create: if isSignedIn() &&
+        isValidId(logId) &&
+        isActiveApprovedUser() &&
+        incoming().keys().hasAll(['actorUid', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt']) &&
+        incoming().keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetCollection', 'targetId', 'summary', 'adminUids', 'createdAt']) &&
+        isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /settings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId) && (isBootstrappedAdmin() || isActiveApprovedUser());
+      allow list: if isActiveApprovedUser() && (isBootstrappedAdmin() || resource.data.organizationId == 'pkbh_fh_unsika');
+      allow create: if isSignedIn() &&
+        isValidId(settingId) &&
+        isAdminUser() &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().keys().hasAll(['institutionName', 'facultyName', 'appTitle', 'tagline', 'logoMonogram', 'organizationId', 'updatedBy', 'updatedAt']) &&
+        incoming().keys().hasOnly(['institutionName', 'facultyName', 'appTitle', 'tagline', 'logoMonogram', 'logoSubtitle', 'lastBackupAt', 'lastImportAt', 'organizationId', 'updatedBy', 'updatedAt']) &&
+        isValidSettings(incoming());
+      allow update: if isSignedIn() &&
+        isValidId(settingId) &&
+        isAdminUser() &&
+        incoming().updatedBy == request.auth.uid &&
+        isValidSettings(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['institutionName', 'facultyName', 'appTitle', 'tagline', 'logoMonogram', 'logoSubtitle', 'lastBackupAt', 'lastImportAt', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+  }
+}

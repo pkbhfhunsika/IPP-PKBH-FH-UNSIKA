@@ -1,0 +1,275 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna internal PKBH FH UNSIKA beserta jabatan, peran RBAC, dan status persetujuan akun.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID pengguna Firebase Authentication" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "position": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "PETUGAS", "VIEWER"] },
+        "requestedRole": { "type": "string", "enum": ["ADMIN", "PETUGAS", "VIEWER"] },
+        "accountStatus": { "type": "string", "enum": ["PENDING", "ACTIVE", "DISABLED", "REJECTED"] },
+        "adminUids": { "type": "array", "description": "Daftar UID Administrator aktif" },
+        "customPermissions": { "type": "array", "description": "Hak akses khusus fitur akun dan pengelolaan Master Data" },
+        "createdByAdmin": { "type": "boolean", "description": "Menandakan akun dibuat langsung oleh Administrator melalui Admin Auth Backend" },
+        "createdByAdminUid": { "type": "string", "description": "UID Administrator pembuat akun" },
+        "mustChangePassword": { "type": "boolean", "description": "Pengingat keamanan agar pengguna segera mengganti kata sandi awal/reset dari Administrator" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "email", "role", "accountStatus", "createdAt", "updatedAt"]
+    },
+    "LegalCase": {
+      "title": "LegalCase",
+      "description": "Data induk perkara PKBH FH UNSIKA termasuk identitas terdakwa, majelis, perkembangan, dan status pendampingan.",
+      "type": "object",
+      "properties": {
+        "caseNumber": { "type": "string" },
+        "normalizedCaseNumber": { "type": "string" },
+        "court": { "type": "string" },
+        "caseYear": { "type": "integer" },
+        "classification": { "type": "string" },
+        "defendants": { "type": "array" },
+        "prosecutors": { "type": "array" },
+        "chiefJudge": { "type": "string" },
+        "memberJudges": { "type": "array" },
+        "clerk": { "type": "string" },
+        "familyContact": { "type": "string" },
+        "assignedUsers": { "type": "array" },
+        "authorizedUids": { "type": "array" },
+        "assignedLawyer": { "type": "string" },
+        "assignedLawyers": { "type": "array" },
+        "assignedParalegal": { "type": "string" },
+        "assignedParalegals": { "type": "array" },
+        "indictmentArticles": { "type": "string" },
+        "prosecutionArticles": { "type": "string" },
+        "prosecutionDemand": { "type": "string" },
+        "verdict": { "type": "string" },
+        "firstHearingDate": { "type": "string" },
+        "appointmentDate": { "type": "string" },
+        "verdictDate": { "type": "string" },
+        "lastHearingDate": { "type": "string" },
+        "lastHearingAgenda": { "type": "string" },
+        "lastHearingResult": { "type": "string" },
+        "nextHearingDate": { "type": "string" },
+        "nextHearingTime": { "type": "string" },
+        "nextHearingAgenda": { "type": "string" },
+        "assistanceStartDate": { "type": "string" },
+        "caseStage": { "type": "string", "enum": ["PENDATAAN_AWAL", "PERSIDANGAN", "PUTUSAN", "MINUTASI", "BANDING", "KASASI", "PK"] },
+        "caseStatus": { "type": "string", "enum": ["AKTIF", "MENUNGGU_TINDAK_LANJUT", "SELESAI_PENDAMPINGAN", "DIARSIPKAN"] },
+        "assistanceStatus": { "type": "string", "enum": ["DIDAMPINGI", "BELUM_DIDAMPINGI", "TIDAK_DIDAMPINGI", "PH_LAIN", "BELUM_DIVERIFIKASI"] },
+        "legalRemedyStatus": { "type": "string" },
+        "minutasiStatus": { "type": "string" },
+        "minutasiDate": { "type": "string" },
+        "minutasiUpdatedBy": { "type": "string" },
+        "minutasiUpdatedByName": { "type": "string" },
+        "followUp": { "type": "string" },
+        "notes": { "type": "string" },
+        "removedStandardChecklists": { "type": "array" },
+        "juvenileDefendant": { "type": "boolean" },
+        "restrictedAccess": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string" },
+        "deletedByName": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "archivedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseNumber", "normalizedCaseNumber", "caseYear", "classification", "defendants", "authorizedUids", "caseStage", "caseStatus", "assistanceStatus", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "CaseRegistryEntry": {
+      "title": "CaseRegistryEntry",
+      "description": "Referensi unik nomor register perkara ternormalisasi untuk mencegah duplikasi perkara pada level database.",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string" },
+        "normalizedCaseNumber": { "type": "string" },
+        "caseYear": { "type": "integer" },
+        "classification": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseId", "normalizedCaseNumber", "caseYear", "classification", "createdBy", "createdAt"]
+    },
+    "Hearing": {
+      "title": "Hearing",
+      "description": "Jadwal dan riwayat persidangan perkara.",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string" },
+        "caseNumber": { "type": "string" },
+        "defendantsSummary": { "type": "string" },
+        "hearingDate": { "type": "string" },
+        "hearingTime": { "type": "string" },
+        "hearingAgenda": { "type": "string" },
+        "hearingStatus": { "type": "string", "enum": ["TERJADWAL", "TERLAKSANA", "DITUNDA", "DIBATALKAN", "BELUM_DILAPORKAN", "MENUNGGU_JADWAL"] },
+        "hearingResult": { "type": "string" },
+        "receivedDocumentTypes": { "type": "array" },
+        "nextHearingDate": { "type": "string" },
+        "nextHearingAgenda": { "type": "string" },
+        "chiefJudge": { "type": "string" },
+        "clerk": { "type": "string" },
+        "prosecutor": { "type": "string" },
+        "assignedOfficer": { "type": "string" },
+        "followUp": { "type": "string" },
+        "notes": { "type": "string" },
+        "authorizedUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseId", "caseNumber", "hearingDate", "hearingAgenda", "hearingStatus", "authorizedUids", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "DocumentChecklist": {
+      "title": "DocumentChecklist",
+      "description": "Checklist penerimaan dan verifikasi administrasi bantuan hukum dan dokumen persidangan.",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string" },
+        "caseNumber": { "type": "string" },
+        "beneficiaryName": { "type": "string" },
+        "documentType": { "type": "string" },
+        "documentCategory": { "type": "string", "enum": ["ADMINISTRASI_BANTUAN_HUKUM", "DOKUMEN_PERSIDANGAN"] },
+        "documentNumber": { "type": "string" },
+        "requiredStatus": { "type": "boolean" },
+        "receiptStatus": { "type": "string", "enum": ["BELUM_DICEK", "BELUM_DITERIMA", "SUDAH_DITERIMA", "TIDAK_DIPERLUKAN"] },
+        "receivedDate": { "type": "string" },
+        "receivedBy": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["BELUM_DICEK", "PERLU_PERBAIKAN", "TERVERIFIKASI", "TIDAK_DIPERLUKAN"] },
+        "verifiedBy": { "type": "string" },
+        "verifiedAt": { "type": "string" },
+        "notes": { "type": "string" },
+        "authorizedUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseId", "documentType", "documentCategory", "requiredStatus", "receiptStatus", "verificationStatus", "authorizedUids", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "LegalAidService": {
+      "title": "LegalAidService",
+      "description": "Catatan layanan dan penerima bantuan hukum PKBH FH UNSIKA.",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string" },
+        "caseNumber": { "type": "string" },
+        "beneficiaryId": { "type": "string" },
+        "beneficiaryName": { "type": "string" },
+        "serviceType": { "type": "string" },
+        "serviceDate": { "type": "string" },
+        "assignedOfficer": { "type": "string" },
+        "serviceResult": { "type": "string" },
+        "serviceStatus": { "type": "string", "enum": ["TERJADWAL", "BERJALAN", "SELESAI"] },
+        "notes": { "type": "string" },
+        "authorizedUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseId", "beneficiaryName", "serviceType", "serviceStatus", "authorizedUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MasterDataItem": {
+      "title": "MasterDataItem",
+      "description": "Master data nama jaksa, hakim, panitera, advokat, paralegal, klasifikasi, dan templat checklist.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "enum": ["PROSECUTOR", "JUDGE", "CLERK", "LAWYER", "PARALEGAL", "COURT", "CLASSIFICATION", "HEARING_AGENDA", "CHECKLIST_ADMIN", "CHECKLIST_HEARING"] },
+        "value": { "type": "string" },
+        "requiredByDefault": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "organizationId": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "value", "requiredByDefault", "organizationId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Catatan riwayat aktivitas pengguna (append-only).",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "targetCollection": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "adminUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "targetCollection", "targetId", "summary", "createdAt"]
+    },
+    "InstitutionSettings": {
+      "title": "InstitutionSettings",
+      "description": "Konfigurasi identitas dan logo PKBH FH UNSIKA serta catatan backup.",
+      "type": "object",
+      "properties": {
+        "institutionName": { "type": "string" },
+        "facultyName": { "type": "string" },
+        "appTitle": { "type": "string" },
+        "tagline": { "type": "string" },
+        "logoMonogram": { "type": "string" },
+        "logoSubtitle": { "type": "string" },
+        "lastBackupAt": { "type": "string" },
+        "lastImportAt": { "type": "string" },
+        "organizationId": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["institutionName", "facultyName", "appTitle", "tagline", "logoMonogram", "organizationId", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil dan hak akses pengguna internal PKBH FH UNSIKA"
+    },
+    "/cases/{caseId}": {
+      "schema": { "$ref": "#/entities/LegalCase" },
+      "description": "Database induk perkara"
+    },
+    "/case_registry/{registryId}": {
+      "schema": { "$ref": "#/entities/CaseRegistryEntry" },
+      "description": "Penjaga keunikan nomor register perkara ternormalisasi"
+    },
+    "/hearings/{hearingId}": {
+      "schema": { "$ref": "#/entities/Hearing" },
+      "description": "Jadwal dan riwayat persidangan"
+    },
+    "/document_checklists/{checklistId}": {
+      "schema": { "$ref": "#/entities/DocumentChecklist" },
+      "description": "Checklist penerimaan dokumen hukum dan administrasi bantuan hukum"
+    },
+    "/legal_aid_services/{serviceId}": {
+      "schema": { "$ref": "#/entities/LegalAidService" },
+      "description": "Data layanan dan penerima bantuan hukum"
+    },
+    "/master_data/{itemId}": {
+      "schema": { "$ref": "#/entities/MasterDataItem" },
+      "description": "Master data referensi nama aparat, pengadilan, dan jenis checklist"
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Riwayat aktivitas pengguna (append-only)"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/InstitutionSettings" },
+      "description": "Pengaturan identitas PKBH FH UNSIKA dan status backup"
+    }
+  }
+}

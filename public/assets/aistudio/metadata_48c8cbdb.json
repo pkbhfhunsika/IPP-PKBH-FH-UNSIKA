@@ -1,0 +1,6 @@
+{
+  "name": "IPP PKBH Unsika",
+  "description": "Legal Case Management System (Informasi Perkembangan Perkara) untuk PKBH FH UNSIKA berbasis Cloud Firestore dan Firebase Authentication.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
